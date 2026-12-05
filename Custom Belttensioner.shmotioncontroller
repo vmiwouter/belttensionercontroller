@@ -23,7 +23,7 @@
         },
         "UseLegacyDelay": true,
         "ShowAdvancedPhases": false,
-        "AxisResolution": 15,
+        "AxisResolution": 16,
         "AxisFormat": 1,
         "StartCommands": [],
         "UpdateCommands": [
