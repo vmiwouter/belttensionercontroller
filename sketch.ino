@@ -1,11 +1,13 @@
 /*
  * =========================================================================
- *  Belt Tensioner Controller (v1.2) - SimHub Binary Firmware (400kHz I2C)
+ *  Belt Tensioner Controller (v1.3) - SimHub Binary Firmware (400kHz I2C)
  *  Author   : vmiwouter (https://github.com)
  *  Board    : Arduino Leonardo (ATmega32U4) + DFRobot GP8413 15-bit DAC
- *  Protocol : SimHub Motion Generic Serial (Binary, 15-bit 0..32767)
+ *  Protocol : SimHub Motion Generic Serial (Binary, standard 16-bit 0..65535)
  *             Update command : <3><0><Axis1><Axis2>
  *             Stop command   : <3><255>
+ *
+ *  NOTE: Ports 3 & 4 are unused to keep things simple; feel free to fork or commit PORTB manipulation (D8..D11) for two position-mode axes.
  * =========================================================================
  */
 
@@ -18,6 +20,7 @@
 #define DAC_ADDR 0x58                        // Default I2C address of DFRobot GP8413
 const int EnablePin = A0;                    // Servo Enable output (HIGH = disabled, LOW = enabled)
 const unsigned long WATCHDOG_TIMEOUT = 1000; // Safe shutdown timeout when SimHub stops (ms)
+const uint16_t MAX_STEP_UP = 3000;           // Max voltage rise per packet (~0.9V) to prevent violent 10V snaps (instant 0ms release)
 
 DFRobot_GP8413 GP8413(DAC_ADDR);
 
@@ -28,8 +31,9 @@ union SimHubPacket {
   struct {
     uint8_t  header;                         // Byte 0: Frame sync header (<3>)
     uint8_t  validation;                     // Byte 1: <0> = Motion update, <255> = Stop Motion
-    uint16_t belt1;                          // Bytes 2..3: BELT 1 (15-bit Big-Endian)
-    uint16_t belt2;                          // Bytes 4..5: BELT 2 (15-bit Big-Endian)
+    uint16_t belt1;                          // Bytes 2..3: BELT 1 (16-bit Big-Endian)
+    uint16_t belt2;                          // Bytes 4..5: BELT 2 (16-bit Big-Endian)
+    // Future expansion: add uint16_t axis3; uint16_t axis4; here for Port 3 & 4 Position Mode
   } data;
   uint8_t raw[6];                            // Raw byte buffer sharing the exact same RAM address
 };
@@ -38,6 +42,8 @@ SimHubPacket packet;
 uint8_t byteCount = 0;
 bool isMotorEnabled = false;
 unsigned long lastPacketTime = 0;
+uint16_t currentBelt1 = 0;
+uint16_t currentBelt2 = 0;
 
 // =========================================================================
 // 3. SETUP
@@ -67,6 +73,8 @@ void loop() {
     if ((millis() - lastPacketTime > WATCHDOG_TIMEOUT) || Wire.getWireTimeoutFlag()) {
       digitalWrite(EnablePin, HIGH);         // Instantly de-energize servo drives (safe mode)
       isMotorEnabled = false;
+      currentBelt1 = 0;
+      currentBelt2 = 0;
       
       Wire.clearWireTimeoutFlag();           // Clear hardware flag to allow clean recovery
       GP8413.setDACOutVoltage(0, 0);         // Instantly drop analog signals to 0.00V
@@ -94,6 +102,8 @@ void loop() {
       if (isMotorEnabled) {
         digitalWrite(EnablePin, HIGH);
         isMotorEnabled = false;
+        currentBelt1 = 0;
+        currentBelt2 = 0;
         GP8413.setDACOutVoltage(0, 0);
         GP8413.setDACOutVoltage(0, 1);
       }
@@ -104,29 +114,38 @@ void loop() {
 
     // Process complete 6-byte motion update frame
     if (byteCount == 6) {
-      if (packet.data.validation == 0) {
+      // Frame integrity check: if more bytes are queued, the next byte MUST be header <3>
+      // (Automatically rejects 8-bit, 24-bit and 32-bit SimHub packets so wrong bit-depths stay safely at 0.00V)
+      if (packet.data.validation == 0 && (Serial.available() == 0 || Serial.peek() == 3)) {
         lastPacketTime = millis();
 
-        // Safe start interlock: Enable servo drives only when active motion arrives
+        // Safe start interlock: Enable servo drives only when valid motion arrives
         if (!isMotorEnabled) { 
           digitalWrite(EnablePin, LOW); 
           isMotorEnabled = true;
         }
 
-        // Convert Big-Endian serial bytes to Little-Endian 15-bit integers
-        targetBelt1 = (packet.data.belt1 >> 8) | (packet.data.belt1 << 8);
-        targetBelt2 = (packet.data.belt2 >> 8) | (packet.data.belt2 << 8);
-        if (targetBelt1 > 32767) targetBelt1 = 32767;
-        if (targetBelt2 > 32767) targetBelt2 = 32767;
+        // Convert Big-Endian 16-bit (0..65535) to Little-Endian and scale down by /2 (>> 1) to match the 15-bit GP8413 DAC range (0..32767 = 0-10V) and prevent overflow wrap-around
+        uint16_t raw1 = (packet.data.belt1 >> 8) | (packet.data.belt1 << 8);
+        uint16_t raw2 = (packet.data.belt2 >> 8) | (packet.data.belt2 << 8);
+        targetBelt1 = raw1 >> 1;
+        targetBelt2 = raw2 >> 1;
         hasNewTargets = true;
       }
       byteCount = 0;
     }
   }
 
-  // Continuously refresh DAC once per loop with latest values (400kHz I2C, zero USB stalls)
+  // Write continuously on every update (even if values haven't changed) to prevent timing jitter/stutter spikes and auto-recover from EMI glitches
+  // Includes slew-rate protection on tension increase (instant 0ms release on tension drop)
   if (hasNewTargets) {
-    GP8413.setDACOutVoltage(targetBelt1, 0);
-    GP8413.setDACOutVoltage(targetBelt2, 1);
+    if (targetBelt1 > currentBelt1 + MAX_STEP_UP) currentBelt1 += MAX_STEP_UP;
+    else currentBelt1 = targetBelt1;
+
+    if (targetBelt2 > currentBelt2 + MAX_STEP_UP) currentBelt2 += MAX_STEP_UP;
+    else currentBelt2 = targetBelt2;
+
+    GP8413.setDACOutVoltage(currentBelt1, 0);
+    GP8413.setDACOutVoltage(currentBelt2, 1);
   }
 }
