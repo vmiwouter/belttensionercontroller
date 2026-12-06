@@ -86,7 +86,7 @@ The required Arduino sketch is included directly in this repository:
 In the SimHub hardware/serial configuration menu, apply the following communication parameters:
 - **Flow Control:** Turn RTS and DTR completely OFF
 - **Axis output format:** Binary
-- **Axis resolution (Bit range):** 16-bit (includes safety measures for the sketch; belts will run on 15-bit).
+- **Axis resolution (Bit range):** 16-bit (standard SimHub default; the sketch automatically scales it down to match the GP8413's native 15-bit range and blocks wrong bit settings for safety)
 - **Motion update commands:** `<3><0><Axis1><Axis2>`
 - **End / Stop commands:** `<3><255>`
 
