@@ -57,7 +57,7 @@ Configure **both** servo driver displays to the following recommended settings:
 - **Pn198 = 150** ──► Speed Limit During Torque Control: Hard-capped at 150 RPM for essential mechanical safety when unburdened.
 
 *💡 **DEBUG TIP:** Use the monitoring parameter `dn16` (Analog torque command voltage) on the driver's LED display to see the exact incoming analog voltage from the DAC in real time for diagnostic verification.*
-> **TESTING NOTE:** Use **Manual Control** to test the individual belt axes rather than the test buttons in the Generic Serial device setup wizard, as the setup wizard sends an initial connection/homing pulse that activates both motors simultaneously.
+> **TESTING NOTE:** Use **Manual Control** to accurately test each belt axis separately and verify its tension.
 
 *\*Note: These parameters have been fully tested and verified for AASD-15 and S2-SVD15 servo drives. If you use any other brand or model of servo drive, cross-reference and match these parameters according to their specific hardware manual. For non-DB25 drives, you cannot use the SFX breakout shield and must wire everything manually by hand—making the installation significantly more complicated compared to adding the 8 short jumper wires required for this shield modification.*
 
