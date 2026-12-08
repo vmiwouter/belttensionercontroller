@@ -1,6 +1,6 @@
 /*
  * =========================================================================
- *  Belt Tensioner Controller (v1.3) - SimHub Binary Firmware (400kHz I2C)
+ *  Belt Tensioner Controller (v1.4) - SimHub Binary Firmware (400kHz I2C)
  *  Author   : vmiwouter (https://github.com)
  *  Board    : Arduino Leonardo (ATmega32U4) + DFRobot GP8413 15-bit DAC
  *  Protocol : SimHub Motion Generic Serial (Binary, standard 16-bit 0..65535)
@@ -8,6 +8,7 @@
  *             Stop command   : <3><255>
  *
  *  NOTE: Ports 3 & 4 are unused to keep things simple; feel free to fork or commit PORTB manipulation (D8..D11) for two position-mode axes.
+ *  TIP : Don't forget to set Pn191 = 1 on the mirrored (opposite) servo drive to invert its motor rotation direction for Torque Mode!
  * =========================================================================
  */
 
@@ -21,7 +22,7 @@
 const int EnablePin = A0;                    // Servo Enable output (HIGH = disabled, LOW = enabled)
 const unsigned long WATCHDOG_TIMEOUT = 1000; // Safe shutdown timeout when SimHub stops (ms)
 const uint16_t MAX_STEP_UP = 3000;           // Max voltage rise per packet (~0.9V) to prevent violent 10V snaps (instant 0ms release)
-
+const uint16_t DAC_CENTER = 16384;           // 50% midpoint value (0x7FFF >> 1) used in SimHub's axis wizard (not used during normal driving)
 DFRobot_GP8413 GP8413(DAC_ADDR);
 
 // =========================================================================
@@ -41,6 +42,8 @@ union SimHubPacket {
 SimHubPacket packet;
 uint8_t byteCount = 0;
 bool isMotorEnabled = false;
+bool isWizardMode = false;
+uint16_t wizardZero1 = 0, wizardZero2 = 0;
 unsigned long lastPacketTime = 0;
 uint16_t currentBelt1 = 0;
 uint16_t currentBelt2 = 0;
@@ -73,6 +76,7 @@ void loop() {
     if ((millis() - lastPacketTime > WATCHDOG_TIMEOUT) || Wire.getWireTimeoutFlag()) {
       digitalWrite(EnablePin, HIGH);         // Instantly de-energize servo drives (safe mode)
       isMotorEnabled = false;
+	  isWizardMode = false;
       currentBelt1 = 0;
       currentBelt2 = 0;
       
@@ -102,6 +106,7 @@ void loop() {
       if (isMotorEnabled) {
         digitalWrite(EnablePin, HIGH);
         isMotorEnabled = false;
+		isWizardMode = false;
         currentBelt1 = 0;
         currentBelt2 = 0;
         GP8413.setDACOutVoltage(0, 0);
@@ -119,17 +124,29 @@ void loop() {
       if (packet.data.validation == 0 && (Serial.available() == 0 || Serial.peek() == 3)) {
         lastPacketTime = millis();
 
-        // Safe start interlock: Enable servo drives only when valid motion arrives
-        if (!isMotorEnabled) { 
-          digitalWrite(EnablePin, LOW); 
-          isMotorEnabled = true;
-        }
-
         // Convert Big-Endian 16-bit (0..65535) to Little-Endian and scale down by /2 (>> 1) to match the 15-bit GP8413 DAC range (0..32767 = 0-10V) and prevent overflow wrap-around
         uint16_t raw1 = (packet.data.belt1 >> 8) | (packet.data.belt1 << 8);
         uint16_t raw2 = (packet.data.belt2 >> 8) | (packet.data.belt2 << 8);
         targetBelt1 = raw1 >> 1;
         targetBelt2 = raw2 >> 1;
+
+        // Safe start interlock: Enable servo drives only when valid motion arrives
+        if (!isMotorEnabled) { 
+          digitalWrite(EnablePin, LOW); 
+          isMotorEnabled = true;
+          // Legacy SimHub code expects a 50% position actuator stroke upon servo activation during the axis configuration wizard.
+          // We capture this initial baseline packet to accurately isolate the Identify pulse (never active during normal driving, where preload ensures different starting values).
+          isWizardMode = (abs((int32_t)targetBelt1 - DAC_CENTER) < 100 &&
+                          abs((int32_t)targetBelt2 - DAC_CENTER) < 100);
+          wizardZero1 = targetBelt1;
+          wizardZero2 = targetBelt2;
+        }
+
+        if (isWizardMode) {
+          // Amplify Identify button test pulse (6x, capped at ~1.2V)
+          targetBelt1 = min(abs((int32_t)targetBelt1 - wizardZero1) * 6, (int32_t)4000);
+          targetBelt2 = min(abs((int32_t)targetBelt2 - wizardZero2) * 6, (int32_t)4000);
+        }
         hasNewTargets = true;
       }
       byteCount = 0;
