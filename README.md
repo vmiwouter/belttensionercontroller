@@ -53,7 +53,7 @@ Configure **both** servo driver displays to the following recommended settings:
 - **Pn009 = -300** ──► Internal Torque Limit (Reverse)
 - **Pn188 = 5** ──► Analog Input Filter Time (0.1 ms units). Increase up to 20 max if you encounter heavy EMI noise or belt vibrations.
 - **Pn189 = 30** ──► Analog Torque Command Gain. Set to 30 to perfectly scale 300% maximum peak torque over the full 10.0V DAC output.
-* **Pn191 = 0 / 1** ──► Motor Rotation Direction: Set the opposite motor to `1` if it spins in the wrong direction to prevent unwrapping the belt (`Pn097` equivalent in Position Mode).
+- **Pn191 = 0 / 1** ──► Motor Rotation Direction: Set the opposite motor to `1` if it spins in the wrong direction to prevent unwrapping the belt (`Pn097` equivalent in Position Mode).
 - **Pn198 = 150** ──► Speed Limit During Torque Control: Hard-capped at 150 RPM for essential mechanical safety when unburdened.
 
 *💡 **DEBUG TIP:** Use the monitoring parameter `dn16` (Analog torque command voltage) on the driver's LED display to see the exact incoming analog voltage from the DAC in real time for diagnostic verification.*
