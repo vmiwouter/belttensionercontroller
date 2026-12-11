@@ -59,6 +59,23 @@ void stopMotors() {
   byteCount = 0;
 }
 
+void handleWizardMode(uint16_t &belt1, uint16_t &belt2, bool checkStart) {
+  if (checkStart) {
+	// Captures the initial 50% actuator packet SimHub sends during the Axis Configuration Wizard,
+    // resets output to 0V, and amplifies the test pulse (also ensures safety in case you forgot to reset the value during manual control testing).
+    // Never active during normal driving, since we start at a different value (preload).
+    isWizardMode = (abs((int32_t)belt1 - DAC_CENTER) < 100 &&
+                    abs((int32_t)belt2 - DAC_CENTER) < 100);
+    wizardZero1 = belt1;
+    wizardZero2 = belt2;
+  }
+
+  if (isWizardMode) {
+    belt1 = min(abs((int32_t)belt1 - wizardZero1) * 6, (int32_t)4000);
+    belt2 = min(abs((int32_t)belt2 - wizardZero2) * 6, (int32_t)4000);
+  }
+}
+
 // =========================================================================
 // 3. SETUP
 // =========================================================================
@@ -135,22 +152,14 @@ void loop() {
           targetBelt2 = raw2 >> 1;
 
           // Safe start interlock: Enable servo drives only when valid motion arrives
+          bool justStarted = false;
           if (!isMotorEnabled) {
             digitalWrite(EnablePin, LOW);
             isMotorEnabled = true;
-            // Legacy SimHub code expects a 50% position actuator stroke upon servo activation during the axis configuration wizard.
-            // We capture this initial baseline packet to accurately isolate the Identify pulse (never active during normal driving, where preload ensures different starting values).
-            isWizardMode = (abs((int32_t)targetBelt1 - DAC_CENTER) < 100 &&
-                            abs((int32_t)targetBelt2 - DAC_CENTER) < 100);
-            wizardZero1 = targetBelt1;
-            wizardZero2 = targetBelt2;
+            justStarted = true;
           }
 
-          if (isWizardMode) {
-            // Amplify Identify button test pulse (6x, capped at ~1.2V)
-            targetBelt1 = min(abs((int32_t)targetBelt1 - wizardZero1) * 6, (int32_t)4000);
-            targetBelt2 = min(abs((int32_t)targetBelt2 - wizardZero2) * 6, (int32_t)4000);
-          }
+          handleWizardMode(targetBelt1, targetBelt2, justStarted);
           hasNewTargets = true;
         }
       } else {
